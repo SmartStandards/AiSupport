@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 
 namespace AI.SmartStandards {
 
@@ -18,6 +19,7 @@ namespace AI.SmartStandards {
     private bool _EnableDiagnosticTracing;
     private readonly List<KeyValuePair<string, string>> _SideChannelFieldDescriptions;
     private readonly List<ISkillSource> _SkillSources;
+    private readonly List<McpResourceRegistration> _ResourceRegistrations;
 
     public McpFacadeOptions() {
       _EndpointPattern = "/mcp";
@@ -32,6 +34,7 @@ namespace AI.SmartStandards {
       _EnableDiagnosticTracing = false;
       _SideChannelFieldDescriptions = new List<KeyValuePair<string, string>>();
       _SkillSources = new List<ISkillSource>();
+      _ResourceRegistrations = new List<McpResourceRegistration>();
     }
 
     /// <summary>
@@ -239,6 +242,50 @@ namespace AI.SmartStandards {
     /// </summary>
     public string[] GetIncludedApiGroups() {
       return _IncludedApiGroups.ToArray();
+    }
+
+    /// <summary>
+    /// Exposes an operation of a service interface as MCP resource (or resource template, if the lambda has external
+    /// parameters), e.g. 'options.Resource((IDocumentService x, int id) =&gt; x.GetDocument(id));'.
+    /// The first lambda parameter is the service interface (never published), all further parameters form the URI
+    /// parameters ('mcp://resources/&lt;route-namespace&gt;/&lt;name&gt;{?p1,p2}'). The body must be a single call on the
+    /// service parameter; its arguments may contain constants, helper calls and DTO constructions.
+    /// The selected operation must be included into the facade (IncludeOperation / IncludeOperationsFromApiGroup)
+    /// and is executed through the regular ASP.NET Core / UJMW pipeline. The resource name is the CLR method name and
+    /// the original tool is removed.
+    /// </summary>
+    /// <param name="expression">The typed lambda selecting and adapting the service operation.</param>
+    public void Resource(LambdaExpression expression) {
+      this.AddResource(expression, null, false);
+    }
+
+    /// <summary>
+    /// Exposes an operation of a service interface as MCP resource (or resource template) with an explicit resource name
+    /// (see the other overload for the lambda semantics).
+    /// </summary>
+    /// <param name="expression">The typed lambda selecting and adapting the service operation.</param>
+    /// <param name="name">The resource name (also the last URI path segment).</param>
+    /// <param name="keepAlsoAsTool">True to retain the original tool unchanged (default: the tool is removed).</param>
+    public void Resource(LambdaExpression expression, string name, bool keepAlsoAsTool = false) {
+      if (string.IsNullOrWhiteSpace(name)) {
+        throw new ArgumentException("The MCP resource name must not be empty.", nameof(name));
+      }
+      this.AddResource(expression, name, keepAlsoAsTool);
+    }
+
+    /// <summary>
+    /// Validates the shape of the resource lambda (without evaluating it) and stores the registration.
+    /// </summary>
+    private void AddResource(LambdaExpression expression, string name, bool keepAlsoAsTool) {
+      McpResourceRegistration registration = McpResourceExpressionAnalyzer.Analyze(expression, name, keepAlsoAsTool);
+      _ResourceRegistrations.Add(registration);
+    }
+
+    /// <summary>
+    /// Returns the resource registrations in registration order.
+    /// </summary>
+    internal McpResourceRegistration[] GetResourceRegistrations() {
+      return _ResourceRegistrations.ToArray();
     }
 
   }

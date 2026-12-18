@@ -89,6 +89,10 @@ context, but it must not replace features which an underlying SDK/harness alread
 - An opt-in generic MCP facade for ASP.NET Core applications. It exposes only explicitly selected controller actions
   as one MCP tool per selected API operation, derives tool metadata from ASP.NET Core API metadata, maps route, query
   and JSON-body arguments, and executes target actions in process without loopback HTTP.
+- Read-only operations can be published declaratively as MCP resources or resource templates
+  (`McpFacadeOptions.Resource(...)`) with deterministic `mcp://resources/<namespace>/<name>` URIs, exact value
+  round-trips, hidden adapter values, optional tool retention, the same security pipeline as tools and typed
+  text/binary results.
 
 ## Non-functional requirements
 

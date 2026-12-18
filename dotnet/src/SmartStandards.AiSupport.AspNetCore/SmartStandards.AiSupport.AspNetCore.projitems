@@ -31,6 +31,17 @@
     <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Skills]\ISkillSource.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Skills]\SkillFrontMatter.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)McpFacade\McpToolCatalog.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceArgumentBinder.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceContentMapper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceDefinition.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceExpressionAnalyzer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceExpressionAnalyzer.ParameterUsageCounter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceParameterException.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceReadException.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceRegistration.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceResolver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\[Resources]\McpResourceUriCodec.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)McpFacade\McpTargetResponse.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)McpFacade\McpToolInvoker.cs" />
   </ItemGroup>
   <ItemGroup>

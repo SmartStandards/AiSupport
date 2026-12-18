@@ -1,6 +1,7 @@
 # Epic: Declarative MCP Resources for UJMW Service Interfaces
 
-> Status: implementation-ready design; implementation is a separate task. No production code is changed by this epic.
+> Status: implemented (RES-1 to RES-7). Deviation: the UJMW request side channel `_` is not part of the RFC 6570
+> template; it is accepted as optional JSON query parameter and documented in the resource description instead.
 > Extends the MCP facade described in [ideas.md](../ideas.md), [architecture.md](../architecture.md) and [requirements.md](../requirements.md).
 > Target: SmartStandards.AiSupport.AspNetCore (.NET 10), namespace AI.SmartStandards.
 
@@ -118,13 +119,13 @@ Extend McpProtocolHandler on the existing POST JSON-RPC endpoint (currently defa
 
 ## 8. Implementation work packages
 
-- [ ] RES-1: Public overloads, registrations and examples.
-- [ ] RES-2: Exact interface-action resolution, expression validation, compiled argument adapter, immutable catalog, suppression rules.
-- [ ] RES-3: URI construction/matching, invariant and JSON codecs, metadata and limits.
-- [ ] RES-4: Shared secure MVC invocation, authentication union, side channel and cancellation.
-- [ ] RES-5: Typed text/binary result conversion and sanitized errors.
-- [ ] RES-6: Protocol dispatch, capability and browser index.
-- [ ] RES-7: Regression/integration tests, sample registration, documentation and requirement updates.
+- [x] RES-1: Public overloads, registrations and examples.
+- [x] RES-2: Exact interface-action resolution, expression validation, compiled argument adapter, immutable catalog, suppression rules.
+- [x] RES-3: URI construction/matching, invariant and JSON codecs, metadata and limits.
+- [x] RES-4: Shared secure MVC invocation, authentication union, side channel and cancellation.
+- [x] RES-5: Typed text/binary result conversion and sanitized errors.
+- [x] RES-6: Protocol dispatch, capability and browser index.
+- [x] RES-7: Regression/integration tests, sample registration, documentation and requirement updates.
 
 Relevant files: McpFacadeOptions.cs, McpToolCatalog.cs, McpToolInvoker.cs, McpProtocolHandler.cs, McpAuthenticationGate.cs, McpDocumentationProvider.cs, McpIndexPageRenderer.cs, McpDiagnosticTrace.cs, McpEndpointRouteBuilderExtensions.cs; inspect existing DI registration and UJMW metadata. Add new .cs files to matching shared .projitems (verify both repository variants as applicable). Follow repository coding style and .agents/skills/most-important-details-for-smartstandards-aisupport/SKILL.md. Do not change generated changelog.md/versioninfo.json or unrelated shared contracts/packages. Update requirements.md, architecture.md and quickstart.md on implementation; keep the epic as design trace.
 

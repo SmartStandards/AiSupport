@@ -33,38 +33,19 @@ namespace AI.SmartStandards {
     public async Task<McpToolCallResult> InvokeAsync(HttpContext outerContext, McpToolDefinition tool, JObject arguments) {
       McpDiagnosticTrace.Write(outerContext, 2097980883295868220L, MyLogEventKind.McpToolPreparing);
       try {
-        using (IServiceScope scope = _ScopeFactory.CreateScope()) {
-          DefaultHttpContext targetContext = this.CreateTargetContext(outerContext, scope.ServiceProvider, tool, arguments);
-          RouteData routeData = this.CreateRouteData(tool, arguments);
-          ActionContext actionContext = new ActionContext(targetContext, routeData, tool.ApiDescription.ActionDescriptor, new ModelStateDictionary());
-
-          McpDiagnosticTrace.Write(outerContext, 2097980883296400211L, MyLogEventKind.McpTargetAuthorizationStarted);
-          bool authorized = await this.AuthorizeAsync(scope.ServiceProvider, targetContext, tool.ApiDescription.ActionDescriptor).ConfigureAwait(false);
-          McpDiagnosticTrace.Write(outerContext, 2097980883297159212L, MyLogEventKind.McpTargetAuthorizationCompleted,
-            "authorized=" + authorized);
-          if (!authorized) {
-            JObject authorizationFailure = new JObject();
-            authorizationFailure["statusCode"] = StatusCodes.Status403Forbidden;
-            authorizationFailure["message"] = "Target action authorization failed.";
-            return new McpToolCallResult(true, "Target action authorization failed.", authorizationFailure);
-          }
-
-          IActionInvokerFactory actionInvokerFactory = scope.ServiceProvider.GetRequiredService<IActionInvokerFactory>();
-          IActionInvoker actionInvoker = actionInvokerFactory.CreateInvoker(actionContext);
-          if (actionInvoker == null) {
-            throw new InvalidOperationException("No ASP.NET Core action invoker could be created for MCP tool '" + tool.Name + "'.");
-          }
-
-          McpDiagnosticTrace.Write(outerContext, 2097980883297427665L, MyLogEventKind.McpTargetInvocationStarted);
-          await actionInvoker.InvokeAsync().ConfigureAwait(false);
-          McpDiagnosticTrace.Write(outerContext, 2097980883298070243L, MyLogEventKind.McpTargetInvocationCompleted,
-            "targetStatus=" + targetContext.Response.StatusCode);
-          McpDiagnosticTrace.Write(outerContext, 2097980883298778128L, MyLogEventKind.McpToolResultReading);
-          McpToolCallResult result = await this.CreateResultAsync(targetContext).ConfigureAwait(false);
-          McpDiagnosticTrace.Write(outerContext, 2097980883298954907L, MyLogEventKind.McpToolCompleted,
-            "isError=" + result.IsError);
-          return result;
+        McpTargetResponse response = await this.InvokeTargetAsync(outerContext, tool, arguments).ConfigureAwait(false);
+        if (!response.IsAuthorized) {
+          JObject authorizationFailure = new JObject();
+          authorizationFailure["statusCode"] = StatusCodes.Status403Forbidden;
+          authorizationFailure["message"] = "Target action authorization failed.";
+          return new McpToolCallResult(true, "Target action authorization failed.", authorizationFailure);
         }
+
+        McpDiagnosticTrace.Write(outerContext, 2097980883298778128L, MyLogEventKind.McpToolResultReading);
+        McpToolCallResult result = this.CreateResult(response);
+        McpDiagnosticTrace.Write(outerContext, 2097980883298954907L, MyLogEventKind.McpToolCompleted,
+          "isError=" + result.IsError);
+        return result;
       }
       catch (McpAuthenticationRequiredException) {
         McpDiagnosticTrace.Write(outerContext, 2097980883299896246L, MyLogEventKind.McpToolFailure,
@@ -82,9 +63,120 @@ namespace AI.SmartStandards {
     }
 
     /// <summary>
+    /// Reads an MCP resource: binds the URI query to the external lambda parameters, evaluates the argument adapter
+    /// (never the service itself), invokes the target action through the regular MVC/UJMW pipeline and maps the
+    /// result to a ResourceContents item. Failures are raised as McpResourceReadException (sanitized) or
+    /// McpAuthenticationRequiredException (HTTP 401 + challenge).
+    /// </summary>
+    /// <param name="outerContext">The MCP request context.</param>
+    /// <param name="resource">The resolved resource.</param>
+    /// <param name="requestedUri">The concrete URI requested by the client (returned unchanged within the content).</param>
+    /// <param name="query">The raw (still percent-encoded) query of the requested URI.</param>
+    public async Task<JObject> ReadResourceAsync(HttpContext outerContext, McpResourceDefinition resource, string requestedUri, string query) {
+
+      JObject arguments;
+      try {
+        arguments = McpResourceArgumentBinder.Bind(resource, query);
+      }
+      catch (McpResourceParameterException ex) {
+        McpDiagnosticTrace.Write(outerContext, 2097980883301157733L, MyLogEventKind.McpResourceFailure,
+          "category=invalid-params");
+        throw new McpResourceReadException(McpResourceReadException.InvalidParams, ex.Message);
+      }
+      catch (Exception ex) {
+        //thrown by helper code within the registered argument adapter
+        McpDiagnosticTrace.Write(outerContext, 2097980883301488215L, MyLogEventKind.McpResourceFailure,
+          "category=adapter; exceptionType=" + UnwrapException(ex).GetType().Name);
+        throw new McpResourceReadException(McpResourceReadException.InternalError, CreateAgentMessage(UnwrapException(ex)));
+      }
+
+      try {
+        McpTargetResponse response = await this.InvokeTargetAsync(outerContext, resource.Target, arguments).ConfigureAwait(false);
+        JObject content = McpResourceContentMapper.CreateContent(resource, response, requestedUri);
+        McpDiagnosticTrace.Write(outerContext, 2097980883301792046L, MyLogEventKind.McpResourceCompleted,
+          "targetStatus=" + response.StatusCode);
+        return content;
+      }
+      catch (McpAuthenticationRequiredException) {
+        McpDiagnosticTrace.Write(outerContext, 2097980883302034869L, MyLogEventKind.McpResourceFailure,
+          "category=target-authentication; targetStatus=401");
+        throw;
+      }
+      catch (McpResourceReadException ex) {
+        McpDiagnosticTrace.Write(outerContext, 2097980883302361527L, MyLogEventKind.McpResourceFailure,
+          "category=target-result; code=" + ex.Code);
+        throw;
+      }
+      catch (Exception ex) {
+        McpDiagnosticTrace.Write(outerContext, 2097980883302688140L, MyLogEventKind.McpResourceFailure,
+          "category=execution; exceptionType=" + UnwrapException(ex).GetType().Name);
+        throw new McpResourceReadException(McpResourceReadException.InternalError, CreateAgentMessage(UnwrapException(ex)));
+      }
+    }
+
+    /// <summary>
+    /// Shared invocation core of tools and resources: creates an own DI scope and HTTP context for the target action
+    /// (principal, trace id, host, path base, 'Authorization' header and request cancellation of the MCP request),
+    /// enforces the target authorization policy and executes the action via the regular MVC action invoker
+    /// (filters, model binding, UJMW envelope and side channel handling stay effective).
+    /// </summary>
+    internal async Task<McpTargetResponse> InvokeTargetAsync(HttpContext outerContext, McpToolDefinition target, JObject arguments) {
+      using (IServiceScope scope = _ScopeFactory.CreateScope()) {
+        DefaultHttpContext targetContext = this.CreateTargetContext(outerContext, scope.ServiceProvider, target, arguments);
+        RouteData routeData = this.CreateRouteData(target, arguments);
+        ActionContext actionContext = new ActionContext(targetContext, routeData, target.ApiDescription.ActionDescriptor, new ModelStateDictionary());
+
+        McpDiagnosticTrace.Write(outerContext, 2097980883296400211L, MyLogEventKind.McpTargetAuthorizationStarted);
+        bool authorized = await this.AuthorizeAsync(scope.ServiceProvider, targetContext, target.ApiDescription.ActionDescriptor).ConfigureAwait(false);
+        McpDiagnosticTrace.Write(outerContext, 2097980883297159212L, MyLogEventKind.McpTargetAuthorizationCompleted,
+          "authorized=" + authorized);
+        if (!authorized) {
+          return new McpTargetResponse(false, StatusCodes.Status403Forbidden, null, new byte[0], new KeyValuePair<string, string>[0]);
+        }
+
+        IActionInvokerFactory actionInvokerFactory = scope.ServiceProvider.GetRequiredService<IActionInvokerFactory>();
+        IActionInvoker actionInvoker = actionInvokerFactory.CreateInvoker(actionContext);
+        if (actionInvoker == null) {
+          throw new InvalidOperationException("No ASP.NET Core action invoker could be created for MCP operation '" + target.Name + "'.");
+        }
+
+        McpDiagnosticTrace.Write(outerContext, 2097980883297427665L, MyLogEventKind.McpTargetInvocationStarted);
+        await actionInvoker.InvokeAsync().ConfigureAwait(false);
+        McpDiagnosticTrace.Write(outerContext, 2097980883298070243L, MyLogEventKind.McpTargetInvocationCompleted,
+          "targetStatus=" + targetContext.Response.StatusCode);
+
+        return ReadTargetResponse(targetContext);
+      }
+    }
+
+    /// <summary>
+    /// Captures status, content type, body bytes and challenge headers of the target response.
+    /// </summary>
+    private static McpTargetResponse ReadTargetResponse(DefaultHttpContext targetContext) {
+
+      byte[] body;
+      MemoryStream bodyStream = targetContext.Response.Body as MemoryStream;
+      if (bodyStream != null) {
+        body = bodyStream.ToArray();
+      }
+      else {
+        body = new byte[0];
+      }
+
+      List<KeyValuePair<string, string>> challengeHeaders = new List<KeyValuePair<string, string>>();
+      foreach (KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> header in targetContext.Response.Headers) {
+        if (string.Equals(header.Key, "WWW-Authenticate", StringComparison.OrdinalIgnoreCase)) {
+          challengeHeaders.Add(new KeyValuePair<string, string>(header.Key, header.Value.ToString()));
+        }
+      }
+
+      return new McpTargetResponse(true, targetContext.Response.StatusCode, targetContext.Response.ContentType, body, challengeHeaders.ToArray());
+    }
+
+    /// <summary>
     /// Removes reflection/task wrappers to get the exception thrown by the service implementation.
     /// </summary>
-    private static Exception UnwrapException(Exception ex) {
+    internal static Exception UnwrapException(Exception ex) {
       Exception current = ex;
       while ((current is TargetInvocationException || current is AggregateException) && current.InnerException != null) {
         current = current.InnerException;
@@ -120,6 +212,7 @@ namespace AI.SmartStandards {
       targetContext.RequestServices = serviceProvider;
       targetContext.User = outerContext.User;
       targetContext.TraceIdentifier = outerContext.TraceIdentifier;
+      targetContext.RequestAborted = outerContext.RequestAborted;
 
       targetContext.Request.Method = tool.Registration.HttpMethod;
       targetContext.Request.Scheme = outerContext.Request.Scheme;
@@ -271,31 +364,21 @@ namespace AI.SmartStandards {
       targetContext.Request.ContentLength = bodyBytes.Length;
     }
 
-    private async Task<McpToolCallResult> CreateResultAsync(DefaultHttpContext targetContext) {
-      targetContext.Response.Body.Position = 0;
-      string responseBody;
-      using (StreamReader reader = new StreamReader(targetContext.Response.Body, Encoding.UTF8, true, 1024, true)) {
-        responseBody = await reader.ReadToEndAsync().ConfigureAwait(false);
-      }
+    private McpToolCallResult CreateResult(McpTargetResponse response) {
+      string responseBody = DecodeText(response.Body);
 
-      JToken structuredContent = this.ParseStructuredContent(targetContext.Response.StatusCode, responseBody);
-      bool isError = targetContext.Response.StatusCode >= 400;
+      JToken structuredContent = this.ParseStructuredContent(response.StatusCode, responseBody);
+      bool isError = response.StatusCode >= 400;
       string text = responseBody;
       if (string.IsNullOrWhiteSpace(text)) {
-        text = "HTTP " + targetContext.Response.StatusCode;
+        text = "HTTP " + response.StatusCode;
       }
-      if (targetContext.Response.StatusCode == StatusCodes.Status401Unauthorized) {
+      if (response.StatusCode == StatusCodes.Status401Unauthorized) {
         //the target requires (re-)authentication: propagated as real HTTP 401 incl. challenge (OAuth discovery)
-        List<KeyValuePair<string, string>> challengeHeaders = new List<KeyValuePair<string, string>>();
-        foreach (KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> header in targetContext.Response.Headers) {
-          if (string.Equals(header.Key, "WWW-Authenticate", StringComparison.OrdinalIgnoreCase)) {
-            challengeHeaders.Add(new KeyValuePair<string, string>(header.Key, header.Value.ToString()));
-          }
-        }
-        throw new McpAuthenticationRequiredException(challengeHeaders.ToArray());
+        throw new McpAuthenticationRequiredException(response.ChallengeHeaders);
       }
       if (isError) {
-        string message = ExtractErrorMessage(structuredContent, responseBody, targetContext.Response.StatusCode);
+        string message = ExtractErrorMessage(structuredContent, responseBody, response.StatusCode);
         JObject error = new JObject();
         error["message"] = message;
         return new McpToolCallResult(true, message, error);
@@ -305,9 +388,20 @@ namespace AI.SmartStandards {
     }
 
     /// <summary>
+    /// Decodes a response body as text (UTF-8 unless a byte order mark says otherwise).
+    /// </summary>
+    internal static string DecodeText(byte[] body) {
+      using (MemoryStream stream = new MemoryStream(body)) {
+        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true)) {
+          return reader.ReadToEnd();
+        }
+      }
+    }
+
+    /// <summary>
     /// Extracts a single agent-readable message from an error response (ProblemDetails, UJMW fault or plain text).
     /// </summary>
-    private static string ExtractErrorMessage(JToken structuredContent, string responseBody, int statusCode) {
+    internal static string ExtractErrorMessage(JToken structuredContent, string responseBody, int statusCode) {
       string message = null;
       JObject errorObject = structuredContent as JObject;
       if (errorObject != null) {

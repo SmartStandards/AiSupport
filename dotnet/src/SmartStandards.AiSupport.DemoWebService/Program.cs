@@ -215,6 +215,15 @@ namespace AI.SmartStandards.DemoWebService {
           //mcp.IncludeOperation("calendar_list_calendars", "POST", "calendar/GetCalendars");
           //mcp.IncludeOperation("calendar_list_events", "POST", "calendar/GetEvents");
           mcp.IncludeOperationsFromApiGroup(_CalendarApiGroup);
+
+          //declarative MCP resources (read-only operations): 'GetCalendars' is published as fixed resource
+          //'mcp://resources/calendar/GetCalendars' instead of a tool, 'GetEvents' additionally as resource template
+          //'mcp://resources/calendar/GetEvents{?calendarId,fromUtc,toUtc}' while the original tool is retained
+          mcp.Resource((ICalendarAccess x) => x.GetCalendars());
+          mcp.Resource(
+            (ICalendarAccess x, string calendarId, DateTime fromUtc, DateTime toUtc) => x.GetEvents(calendarId, fromUtc, toUtc),
+            "GetEvents", keepAlsoAsTool: true
+          );
           //DEVELOPMENT ONLY: GET '/mcp?login' runs the OAuth flow like an MCP client and stores the tokens as cookies
           mcp.EnableBrowserLogin = !config.GetValue<bool>("ProdMode");
           //DEVELOPMENT ONLY: local MCP clients (localhost) can connect without the OAuth flow

@@ -147,6 +147,40 @@ Only files named `SKILL.md` are used; the skill name is the parent folder. Descr
 Skills are delivered as MCP resources (`resources/list`, `resources/read` with `skill://<name>/SKILL.md`), as MCP
 prompts (`prompts/list`, `prompts/get`) and as a name/description overview in the `initialize` instructions.
 
+## Expose read-only operations as MCP resources
+
+Read-only service operations can be published declaratively as MCP resources instead of (or in addition to) tools.
+The lambda names the interface method; its additional lambda parameters become the externally visible resource
+parameters, everything else (constants, hidden values) is injected by the compiled adapter:
+
+```csharp
+mcp.IncludeOperationsFromApiGroup("calendar");
+
+// fixed resource 'mcp://resources/calendar/GetCalendars' - the tool is replaced
+mcp.Resource((ICalendarAccess x) => x.GetCalendars());
+
+// resource template 'mcp://resources/calendar/GetEvents{?calendarId,fromUtc,toUtc}' - the tool is retained
+mcp.Resource(
+  (ICalendarAccess x, string calendarId, DateTime fromUtc, DateTime toUtc) => x.GetEvents(calendarId, fromUtc, toUtc),
+  "GetEvents", keepAlsoAsTool: true
+);
+```
+
+- URI convention: `mcp://resources/<route-namespace>/<Name>`, parameters as RFC 6570 form-style query
+  (`{?p1,p2}`). Strings are passed as plain text, all other values as compact JSON (invariant culture); values are
+  percent-encoded and round-trip exactly. All declared parameters are required; unknown parameters are rejected
+  before the target is executed.
+- The operation must be published (explicitly or via an API group); resources are executed through the same secure
+  in-process MVC pipeline as tools (filters, authorization, model binding). The MCP authentication gate covers the
+  union of tool and resource targets.
+- Results: `string` becomes `text/plain`, `byte[]` a binary blob, everything else compact `application/json`.
+  The UJMW envelope is unwrapped; a non-empty response side channel is returned in `_meta["ujmw/sideChannel"]`.
+- If the UJMW request side channel is enabled, an optional `_` query parameter (JSON object) is passed through
+  transparently. It is intentionally not part of the URI template.
+- Unknown URIs return `-32002` (resource not found), invalid parameters `-32602`; failures never echo internals.
+- Limitations: `CancellationToken`/callback parameters, ambiguous UJMW overloads, stream results and expanded
+  `[FromQuery]` models of hand-written controllers are not supported.
+
 ## Diagnose MCP authentication and hanging tool calls
 
 MCP diagnostic tracing is an opt-in library feature for distinguishing authentication failures, blocked controller

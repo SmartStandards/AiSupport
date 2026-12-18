@@ -101,10 +101,10 @@ namespace AI.SmartStandards {
         return this.CreateResourcesListResponse(id);
       }
       if (string.Equals(method, "resources/templates/list", StringComparison.Ordinal)) {
-        return this.CreateSuccessResponse(id, new JObject(new JProperty("resourceTemplates", new JArray())));
+        return this.CreateResourceTemplatesListResponse(id);
       }
       if (string.Equals(method, "resources/read", StringComparison.Ordinal)) {
-        return this.CreateResourcesReadResponse(id, parameters);
+        return await this.CreateResourcesReadResponseAsync(context, id, parameters).ConfigureAwait(false);
       }
       if (string.Equals(method, "prompts/list", StringComparison.Ordinal)) {
         return this.CreatePromptsListResponse(id);
@@ -147,8 +147,10 @@ namespace AI.SmartStandards {
 
       McpSkillDescriptor[] skills = null;
 
-      if (_SkillCatalog.HasSkillSources) {
+      if (_SkillCatalog.HasSkillSources || this.HasDeclaredResources()) {
         capabilities["resources"] = new JObject(new JProperty("subscribe", false), new JProperty("listChanged", false));
+      }
+      if (_SkillCatalog.HasSkillSources) {
         capabilities["prompts"] = new JObject(new JProperty("listChanged", false));
         skills = _SkillCatalog.GetSkills();
       }
@@ -205,12 +207,60 @@ namespace AI.SmartStandards {
         resources.Add(resource);
       }
 
+      foreach (McpResourceDefinition declaredResource in this.GetDeclaredResources()) {
+        if (declaredResource.IsTemplate) {
+          continue;
+        }
+        JObject resource = new JObject();
+        resource["uri"] = declaredResource.UriBase;
+        resource["name"] = declaredResource.Name;
+        resource["description"] = declaredResource.Description;
+        resource["mimeType"] = declaredResource.MimeType;
+        resources.Add(resource);
+      }
+
       JObject result = new JObject();
       result["resources"] = resources;
       return this.CreateSuccessResponse(id, result);
     }
 
-    private JObject CreateResourcesReadResponse(JToken id, JObject parameters) {
+    private JObject CreateResourceTemplatesListResponse(JToken id) {
+
+      JArray templates = new JArray();
+
+      foreach (McpResourceDefinition declaredResource in this.GetDeclaredResources()) {
+        if (!declaredResource.IsTemplate) {
+          continue;
+        }
+        JObject template = new JObject();
+        template["uriTemplate"] = declaredResource.UriTemplate;
+        template["name"] = declaredResource.Name;
+        template["description"] = declaredResource.Description;
+        template["mimeType"] = declaredResource.MimeType;
+        templates.Add(template);
+      }
+
+      JObject result = new JObject();
+      result["resourceTemplates"] = templates;
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    /// <summary>
+    /// True if resources are declared via 'McpFacadeOptions.Resource(...)' (evaluated on the options, so that the
+    /// catalog is not built during 'initialize').
+    /// </summary>
+    private bool HasDeclaredResources() {
+      return _Options.Value.GetResourceRegistrations().Length > 0;
+    }
+
+    private McpResourceDefinition[] GetDeclaredResources() {
+      if (!this.HasDeclaredResources()) {
+        return new McpResourceDefinition[0];
+      }
+      return _ToolCatalog.GetResources();
+    }
+
+    private async Task<JObject> CreateResourcesReadResponseAsync(HttpContext context, JToken id, JObject parameters) {
 
       string uri = null;
       if (parameters != null) {
@@ -221,10 +271,42 @@ namespace AI.SmartStandards {
       }
 
       string skillName;
-      McpSkillDescriptor skill = null;
       if (McpSkillCatalog.TryParseResourceUri(uri, out skillName)) {
-        skill = _SkillCatalog.GetSkill(skillName);
+        return this.CreateSkillReadResponse(id, uri, _SkillCatalog.GetSkill(skillName));
       }
+
+      if (uri.Length > McpResourceUriCodec.MaxUriLength) {
+        return this.CreateErrorResponse(id, McpResourceReadException.InvalidParams, "The resource URI exceeds the maximum length.");
+      }
+
+      string uriBase;
+      string query;
+      McpResourceDefinition declaredResource = null;
+      if (McpResourceUriCodec.TrySplitUri(uri, out uriBase, out query) && this.HasDeclaredResources()) {
+        declaredResource = _ToolCatalog.FindResource(uriBase);
+      }
+      if (declaredResource == null) {
+        //-32002 = 'Resource not found' (MCP specification); the URI is not echoed, because it may contain data
+        return this.CreateErrorResponse(id, McpResourceReadException.ResourceNotFound, "Resource not found.");
+      }
+
+      McpDiagnosticTrace.Write(context, 2097980883303015873L, MyLogEventKind.McpResourceResolved,
+        "resource=" + declaredResource.Name);
+
+      JObject resourceContent;
+      try {
+        resourceContent = await _ToolInvoker.ReadResourceAsync(context, declaredResource, uri, query).ConfigureAwait(false);
+      }
+      catch (McpResourceReadException ex) {
+        return this.CreateErrorResponse(id, ex.Code, ex.Message);
+      }
+
+      JObject result = new JObject();
+      result["contents"] = new JArray(resourceContent);
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    private JObject CreateSkillReadResponse(JToken id, string uri, McpSkillDescriptor skill) {
 
       string content = _SkillCatalog.GetSkillContent(skill);
       if (content == null) {

@@ -143,8 +143,46 @@ namespace AI.SmartStandards {
         html.Append("</tbody></table>");
       }
 
+      McpResourceDefinition[] declaredResources = _Catalog.GetResources();
+      this.RenderResources(html, declaredResources, false);
+      this.RenderResources(html, declaredResources, true);
+
       html.Append("</body></html>");
       return html.ToString();
+    }
+
+    /// <summary>
+    /// Renders the declared fixed resources or resource templates (section is omitted if there are none).
+    /// </summary>
+    private void RenderResources(StringBuilder html, McpResourceDefinition[] declaredResources, bool templates) {
+
+      List<McpResourceDefinition> selected = new List<McpResourceDefinition>();
+      foreach (McpResourceDefinition declaredResource in declaredResources) {
+        if (declaredResource.IsTemplate == templates) {
+          selected.Add(declaredResource);
+        }
+      }
+      if (selected.Count == 0) {
+        return;
+      }
+
+      if (templates) {
+        html.Append("<h2>Resource Templates</h2><p>Offered via <code>resources/templates/list</code>, read via <code>resources/read</code>.</p>");
+        html.Append("<table><thead><tr><th>Name</th><th>Description</th><th>URI template</th><th>MIME type</th><th>Underlying operation</th></tr></thead><tbody>");
+      }
+      else {
+        html.Append("<h2>Resources</h2><p>Offered via <code>resources/list</code>, read via <code>resources/read</code>.</p>");
+        html.Append("<table><thead><tr><th>Name</th><th>Description</th><th>URI</th><th>MIME type</th><th>Underlying operation</th></tr></thead><tbody>");
+      }
+
+      foreach (McpResourceDefinition declaredResource in selected) {
+        html.Append("<tr><td><code>").Append(Encode(declaredResource.Name)).Append("</code></td>");
+        html.Append("<td>").Append(Encode(declaredResource.Description)).Append("</td>");
+        html.Append("<td><code>").Append(Encode(declaredResource.UriTemplate)).Append("</code></td>");
+        html.Append("<td><code>").Append(Encode(declaredResource.MimeType)).Append("</code></td>");
+        html.Append("<td><code>").Append(Encode(declaredResource.Target.Registration.HttpMethod)).Append(" /").Append(Encode(declaredResource.Target.Registration.RelativePath)).Append("</code></td></tr>");
+      }
+      html.Append("</tbody></table>");
     }
 
     /// <summary>

@@ -23,10 +23,12 @@ namespace AI.SmartStandards {
 		private readonly IApiDescriptionGroupCollectionProvider _ApiDescriptions;
 		private readonly McpJsonSchemaGenerator _SchemaGenerator;
 		private readonly McpDocumentationProvider _DocumentationProvider;
+		private readonly McpResourceResolver _ResourceResolver;
 		private readonly object _SyncRoot = new object();
 
 		private McpToolDefinition[] _Tools;
 		private McpRejectedOperation[] _RejectedOperations;
+		private McpResourceDefinition[] _Resources;
 
 		public McpToolCatalog(
 			IOptions<McpFacadeOptions> options,
@@ -38,6 +40,7 @@ namespace AI.SmartStandards {
 			_ApiDescriptions = apiDescriptions;
 			_SchemaGenerator = schemaGenerator;
 			_DocumentationProvider = documentationProvider;
+			_ResourceResolver = new McpResourceResolver(documentationProvider);
 		}
 
 		/// <summary>
@@ -69,6 +72,27 @@ namespace AI.SmartStandards {
 		}
 
 		/// <summary>
+		/// Returns all declared MCP resources (fixed resources and templates) in registration order.
+		/// </summary>
+		public McpResourceDefinition[] GetResources() {
+			this.EnsureBuilt();
+			return _Resources;
+		}
+
+		/// <summary>
+		/// Returns the resource whose canonical URI (without query) equals the given base, or null.
+		/// Scheme and authority are compared case-insensitively, the path case-sensitively.
+		/// </summary>
+		public McpResourceDefinition FindResource(string uriBase) {
+			foreach (McpResourceDefinition resource in this.GetResources()) {
+				if (string.Equals(resource.UriBase, uriBase, StringComparison.Ordinal)) {
+					return resource;
+				}
+			}
+			return null;
+		}
+
+		/// <summary>
 		/// Builds the catalog on first use (API descriptions are stable after application startup).
 		/// </summary>
 		private void EnsureBuilt() {
@@ -85,8 +109,17 @@ namespace AI.SmartStandards {
 				Dictionary<string, McpToolDefinition> toolsByName = new Dictionary<string, McpToolDefinition>(StringComparer.OrdinalIgnoreCase);
 				HashSet<ApiDescription> publishedDescriptions = new HashSet<ApiDescription>();
 
+				//resources are resolved first, because their original tools must be suppressed BEFORE schema generation
+				//and tool name collision checks (a suppressed tool is neither listed nor callable)
+				HashSet<ApiDescription> suppressedTools;
+				McpResourceDefinition[] resources = this.ResolveResources(out suppressedTools);
+
 				foreach (McpOperationRegistration registration in _Options.Value.GetIncludedOperations()) {
 					ApiDescription apiDescription = this.FindApiDescription(registration);
+					if (suppressedTools.Contains(apiDescription)) {
+						publishedDescriptions.Add(apiDescription);
+						continue;
+					}
 					McpToolDefinition tool = this.CreateTool(registration, apiDescription);
 					this.AddTool(tool, toolsByName, tools);
 					publishedDescriptions.Add(apiDescription);
@@ -99,7 +132,7 @@ namespace AI.SmartStandards {
 					}
 
 					foreach (ApiDescription apiDescription in groupDescriptions) {
-						if (publishedDescriptions.Contains(apiDescription) || this.IsMcpEndpoint(apiDescription)) {
+						if (publishedDescriptions.Contains(apiDescription) || this.IsMcpEndpoint(apiDescription) || suppressedTools.Contains(apiDescription)) {
 							continue;
 						}
 
@@ -122,8 +155,39 @@ namespace AI.SmartStandards {
 				}
 
 				_RejectedOperations = rejected.ToArray();
+				_Resources = resources;
 				_Tools = this.ReplaceMethodNamesWithToolNames(tools).OrderBy((t) => t.Name, StringComparer.Ordinal).ToArray();
 			}
+		}
+
+		/// <summary>
+		/// Resolves the resource registrations against all operations included into the facade (explicit operations
+		/// and API groups, without the MCP endpoint itself). Resource eligibility is evaluated independently of the
+		/// tool schema generation (an operation rejected as tool can still be a resource).
+		/// </summary>
+		private McpResourceDefinition[] ResolveResources(out HashSet<ApiDescription> suppressedTools) {
+			McpResourceRegistration[] registrations = _Options.Value.GetResourceRegistrations();
+			if (registrations.Length == 0) {
+				suppressedTools = new HashSet<ApiDescription>();
+				return new McpResourceDefinition[0];
+			}
+
+			List<ApiDescription> candidates = new List<ApiDescription>();
+			foreach (McpOperationRegistration registration in _Options.Value.GetIncludedOperations()) {
+				ApiDescription apiDescription = this.FindApiDescription(registration);
+				if (!candidates.Contains(apiDescription)) {
+					candidates.Add(apiDescription);
+				}
+			}
+			foreach (string apiGroupName in _Options.Value.GetIncludedApiGroups()) {
+				foreach (ApiDescription apiDescription in this.GetGroupDescriptions(apiGroupName)) {
+					if (!candidates.Contains(apiDescription) && !this.IsMcpEndpoint(apiDescription)) {
+						candidates.Add(apiDescription);
+					}
+				}
+			}
+
+			return _ResourceResolver.Resolve(registrations, candidates.ToArray(), out suppressedTools);
 		}
 
 		/// <summary>

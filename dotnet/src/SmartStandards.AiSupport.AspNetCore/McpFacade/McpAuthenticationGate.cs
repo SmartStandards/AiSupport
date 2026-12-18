@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Abstractions;
 using Security.AccessTokenHandling;
 using System;
 using System.Collections.Generic;
@@ -121,11 +122,25 @@ namespace AI.SmartStandards {
         bool isTokenRequired = false;
 
         if (AccessTokenManager.GetRegisteredTokenSourceIds().Length > 0) {
+
+          //union of all target actions reachable via the facade (tools and resources, without duplicates)
+          List<ActionDescriptor> targetActions = new List<ActionDescriptor>();
           foreach (McpToolDefinition tool in _ToolCatalog.GetTools()) {
+            if (!targetActions.Contains(tool.ApiDescription.ActionDescriptor)) {
+              targetActions.Add(tool.ApiDescription.ActionDescriptor);
+            }
+          }
+          foreach (McpResourceDefinition resource in _ToolCatalog.GetResources()) {
+            if (!targetActions.Contains(resource.Target.ApiDescription.ActionDescriptor)) {
+              targetActions.Add(resource.Target.ApiDescription.ActionDescriptor);
+            }
+          }
+
+          foreach (ActionDescriptor targetAction in targetActions) {
             //the resolver is async only because of the ASP.NET Core policy provider; it is evaluated
             //only once (startup-like), so blocking is acceptable here
             EndpointAuthInfo authInfo = EndpointAuthResolver.ResolveEndpointAuthAsync(
-              tool.ApiDescription.ActionDescriptor, _Services
+              targetAction, _Services
             ).GetAwaiter().GetResult();
 
             if (authInfo.IsAnonymous) {

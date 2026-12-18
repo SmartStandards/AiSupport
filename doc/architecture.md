@@ -83,6 +83,15 @@ and delegate based sources. AbstractFileSystem is supported as a "weak reference
 types are signature-identical to `IAfsRepository`, so callers pass method groups without AiSupport referencing AFS.
 Descriptions are extracted from the front matter within the first 2000 characters/bytes of a skill file.
 
+Declarative resources (`McpFacadeOptions.Resource(LambdaExpression ...)`) are analyzed once when the catalog is
+built: `McpResourceExpressionAnalyzer` validates the lambda and compiles an argument adapter, and
+`McpResourceResolver` maps the interface method exactly to one published API operation. Resolved operations are
+suppressed as tools unless `keepAlsoAsTool` is set. `resources/read` binds the URI query via
+`McpResourceArgumentBinder` and uses the shared invocation core of `McpToolInvoker` (`InvokeTargetAsync`), so tools
+and resources share isolated `HttpContext`, DI scope, MVC filters, authorization and cancellation.
+`McpResourceContentMapper` converts the result into typed text/blob contents. Skill and declared resources share
+the `resources` capability; the index page lists both resources and resource templates.
+
 ### Tool sources, approvals and guards
 
 `FileBasedPromptingExtensionService` owns the tool sources: built-in providers registered by the host, MCP servers and
