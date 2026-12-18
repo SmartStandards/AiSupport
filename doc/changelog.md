@@ -12,6 +12,15 @@ This files contains a version history including all changes relevant for semanti
 
 
 
+## v 0.2.0
+released **2026-12-18**, including:
+ - **new Feature**: MCP can now expose Resources
+ - **new Feature**: MCP can now expose SKILLs
+ - Merge branch 'master' of https://github.com/SmartStandards/AiSupport
+ - docs: add MCP resource facade implementation epic
+
+
+
 ## v 0.1.9
 released **2026-11-18**, including:
  - Merge branch 'master' of https://github.com/SmartStandards/AiSupport
