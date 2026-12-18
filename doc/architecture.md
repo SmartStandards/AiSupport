@@ -75,6 +75,14 @@ Agent-facing quality rules of the facade:
   agnostically. Side channel values only select a scope; whether it may be entered is always decided server-side
   against the access token.
 
+Skills are published by the facade itself (not via UJMW or controller routing) from `ISkillSource` instances
+registered through `McpFacadeOptions.ExposeSkills(...)`. `McpSkillCatalog` aggregates them (first source wins,
+failing sources are logged and skipped) and the protocol handler offers them as `skill://<name>/SKILL.md` resources,
+as prompts and as an overview in the `initialize` instructions. Out of the box there are directory, embedded resource
+and delegate based sources. AbstractFileSystem is supported as a "weak reference": the `AfsCompatible...Delegate`
+types are signature-identical to `IAfsRepository`, so callers pass method groups without AiSupport referencing AFS.
+Descriptions are extracted from the front matter within the first 2000 characters/bytes of a skill file.
+
 ### Tool sources, approvals and guards
 
 `FileBasedPromptingExtensionService` owns the tool sources: built-in providers registered by the host, MCP servers and

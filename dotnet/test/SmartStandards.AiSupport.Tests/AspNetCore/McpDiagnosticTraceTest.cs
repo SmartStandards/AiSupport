@@ -264,7 +264,10 @@ namespace AI.SmartStandards {
     /// </summary>
     private static void HandleProtocol(HttpContext context) {
       Type handlerType = typeof(McpFacadeOptions).Assembly.GetType("AI.SmartStandards.McpProtocolHandler", true);
-      object handler = Activator.CreateInstance(handlerType, new object[] { Options.Create(new McpFacadeOptions()), null, null });
+      IOptions<McpFacadeOptions> options = Options.Create(new McpFacadeOptions());
+      Type skillCatalogType = typeof(McpFacadeOptions).Assembly.GetType("AI.SmartStandards.McpSkillCatalog", true);
+      object skillCatalog = Activator.CreateInstance(skillCatalogType, new object[] { options });
+      object handler = Activator.CreateInstance(handlerType, new object[] { options, null, null, skillCatalog });
       MethodInfo handle = handlerType.GetMethod("HandleAsync");
       Task operation = (Task)handle.Invoke(handler, new object[] { context });
       operation.GetAwaiter().GetResult();

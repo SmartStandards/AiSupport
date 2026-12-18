@@ -18,11 +18,15 @@ namespace AI.SmartStandards {
     private readonly IOptions<McpFacadeOptions> _Options;
     private readonly McpToolCatalog _ToolCatalog;
     private readonly McpToolInvoker _ToolInvoker;
+    private readonly McpSkillCatalog _SkillCatalog;
 
-    public McpProtocolHandler(IOptions<McpFacadeOptions> options, McpToolCatalog toolCatalog, McpToolInvoker toolInvoker) {
+    public McpProtocolHandler(
+      IOptions<McpFacadeOptions> options, McpToolCatalog toolCatalog, McpToolInvoker toolInvoker, McpSkillCatalog skillCatalog
+    ) {
       _Options = options;
       _ToolCatalog = toolCatalog;
       _ToolInvoker = toolInvoker;
+      _SkillCatalog = skillCatalog;
     }
 
     public async Task HandleAsync(HttpContext context) {
@@ -76,7 +80,7 @@ namespace AI.SmartStandards {
 
     private async Task<JObject> DispatchAsync(HttpContext context, JToken id, string method, JObject parameters) {
       string diagnosticMethod = "unsupported";
-      if (method == "initialize" || method == "tools/list" || method == "tools/call") {
+      if (IsKnownMethod(method)) {
         diagnosticMethod = method;
       }
       McpDiagnosticTrace.Write(context, 2097980883294147268L, MyLogEventKind.McpProtocolDispatch,
@@ -84,14 +88,51 @@ namespace AI.SmartStandards {
       if (string.Equals(method, "initialize", StringComparison.Ordinal)) {
         return this.CreateInitializeResponse(id, parameters);
       }
+      if (string.Equals(method, "ping", StringComparison.Ordinal)) {
+        return this.CreateSuccessResponse(id, new JObject());
+      }
       if (string.Equals(method, "tools/list", StringComparison.Ordinal)) {
         return this.CreateToolsListResponse(id);
       }
       if (string.Equals(method, "tools/call", StringComparison.Ordinal)) {
         return await this.CreateToolsCallResponseAsync(context, id, parameters).ConfigureAwait(false);
       }
+      if (string.Equals(method, "resources/list", StringComparison.Ordinal)) {
+        return this.CreateResourcesListResponse(id);
+      }
+      if (string.Equals(method, "resources/templates/list", StringComparison.Ordinal)) {
+        return this.CreateSuccessResponse(id, new JObject(new JProperty("resourceTemplates", new JArray())));
+      }
+      if (string.Equals(method, "resources/read", StringComparison.Ordinal)) {
+        return this.CreateResourcesReadResponse(id, parameters);
+      }
+      if (string.Equals(method, "prompts/list", StringComparison.Ordinal)) {
+        return this.CreatePromptsListResponse(id);
+      }
+      if (string.Equals(method, "prompts/get", StringComparison.Ordinal)) {
+        return this.CreatePromptsGetResponse(id, parameters);
+      }
 
       return this.CreateErrorResponse(id, -32601, "Unsupported MCP method '" + method + "'.");
+    }
+
+    /// <summary>
+    /// True for the methods handled by this facade (only those are written to the diagnostic trace).
+    /// </summary>
+    private static bool IsKnownMethod(string method) {
+
+      string[] knownMethods = new string[] {
+        "initialize", "ping", "tools/list", "tools/call", "resources/list", "resources/templates/list",
+        "resources/read", "prompts/list", "prompts/get"
+      };
+
+      foreach (string knownMethod in knownMethods) {
+        if (string.Equals(method, knownMethod, StringComparison.Ordinal)) {
+          return true;
+        }
+      }
+
+      return false;
     }
 
     private JObject CreateInitializeResponse(JToken id, JObject parameters) {
@@ -100,16 +141,151 @@ namespace AI.SmartStandards {
         protocolVersion = parameters.Value<string>("protocolVersion");
       }
 
-      JObject result = new JObject();
-      result["protocolVersion"] = protocolVersion;
-      result["capabilities"] = new JObject(
+      JObject capabilities = new JObject(
         new JProperty("tools", new JObject(new JProperty("listChanged", false)))
       );
+
+      McpSkillDescriptor[] skills = null;
+
+      if (_SkillCatalog.HasSkillSources) {
+        capabilities["resources"] = new JObject(new JProperty("subscribe", false), new JProperty("listChanged", false));
+        capabilities["prompts"] = new JObject(new JProperty("listChanged", false));
+        skills = _SkillCatalog.GetSkills();
+      }
+
+      JObject result = new JObject();
+      result["protocolVersion"] = protocolVersion;
+      result["capabilities"] = capabilities;
       result["serverInfo"] = new JObject(
         new JProperty("name", _Options.Value.ServerName),
         new JProperty("version", _Options.Value.ServerVersion)
       );
 
+      if (skills != null && skills.Length > 0) {
+        result["instructions"] = BuildSkillInstructions(skills);
+      }
+
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    /// <summary>
+    /// Builds the server instructions which announce the exposed skills (name + description, like Agent Skills
+    /// are announced to an agent), so that the agent loads a skill only when it is relevant.
+    /// </summary>
+    internal static string BuildSkillInstructions(McpSkillDescriptor[] skills) {
+
+      StringBuilder instructions = new StringBuilder();
+      instructions.Append("This server provides ").Append(skills.Length).Append(" skill(s) (Agent Skills format). ");
+      instructions.Append("Before working on a task matching a skill description, load the complete skill by reading the MCP resource ");
+      instructions.Append("'").Append(McpSkillCatalog.ResourceUriScheme).Append("<name>").Append(McpSkillCatalog.ResourceUriSuffix).Append("' ");
+      instructions.Append("(resources/read) or via the MCP prompt with the same name (prompts/get).\n\nAvailable skills:\n");
+
+      foreach (McpSkillDescriptor skill in skills) {
+        instructions.Append("- ").Append(skill.Name);
+        if (!string.IsNullOrWhiteSpace(skill.Description)) {
+          instructions.Append(": ").Append(skill.Description);
+        }
+        instructions.Append('\n');
+      }
+
+      return instructions.ToString().TrimEnd('\n');
+    }
+
+    private JObject CreateResourcesListResponse(JToken id) {
+
+      JArray resources = new JArray();
+
+      foreach (McpSkillDescriptor skill in _SkillCatalog.GetSkills()) {
+        JObject resource = new JObject();
+        resource["uri"] = skill.ResourceUri;
+        resource["name"] = skill.Name;
+        resource["title"] = "Skill: " + skill.Name;
+        resource["description"] = skill.Description;
+        resource["mimeType"] = McpSkillCatalog.SkillMimeType;
+        resources.Add(resource);
+      }
+
+      JObject result = new JObject();
+      result["resources"] = resources;
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    private JObject CreateResourcesReadResponse(JToken id, JObject parameters) {
+
+      string uri = null;
+      if (parameters != null) {
+        uri = parameters.Value<string>("uri");
+      }
+      if (string.IsNullOrWhiteSpace(uri)) {
+        return this.CreateErrorResponse(id, -32602, "resources/read parameter 'uri' is missing.");
+      }
+
+      string skillName;
+      McpSkillDescriptor skill = null;
+      if (McpSkillCatalog.TryParseResourceUri(uri, out skillName)) {
+        skill = _SkillCatalog.GetSkill(skillName);
+      }
+
+      string content = _SkillCatalog.GetSkillContent(skill);
+      if (content == null) {
+        //-32002 = 'Resource not found' (MCP specification)
+        return this.CreateErrorResponse(id, -32002, "Resource not found: '" + uri + "'.");
+      }
+
+      JObject resourceContent = new JObject();
+      resourceContent["uri"] = skill.ResourceUri;
+      resourceContent["mimeType"] = McpSkillCatalog.SkillMimeType;
+      resourceContent["text"] = content;
+
+      JObject result = new JObject();
+      result["contents"] = new JArray(resourceContent);
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    private JObject CreatePromptsListResponse(JToken id) {
+
+      JArray prompts = new JArray();
+
+      foreach (McpSkillDescriptor skill in _SkillCatalog.GetSkills()) {
+        JObject prompt = new JObject();
+        prompt["name"] = skill.Name;
+        prompt["title"] = "Skill: " + skill.Name;
+        prompt["description"] = skill.Description;
+        prompt["arguments"] = new JArray();
+        prompts.Add(prompt);
+      }
+
+      JObject result = new JObject();
+      result["prompts"] = prompts;
+      return this.CreateSuccessResponse(id, result);
+    }
+
+    private JObject CreatePromptsGetResponse(JToken id, JObject parameters) {
+
+      string promptName = null;
+      if (parameters != null) {
+        promptName = parameters.Value<string>("name");
+      }
+      if (string.IsNullOrWhiteSpace(promptName)) {
+        return this.CreateErrorResponse(id, -32602, "prompts/get parameter 'name' is missing.");
+      }
+
+      McpSkillDescriptor skill = _SkillCatalog.GetSkill(promptName);
+      string content = _SkillCatalog.GetSkillContent(skill);
+      if (content == null) {
+        return this.CreateErrorResponse(id, -32602, "Unknown MCP prompt '" + promptName + "'.");
+      }
+
+      JObject message = new JObject();
+      message["role"] = "user";
+      message["content"] = new JObject(
+        new JProperty("type", "text"),
+        new JProperty("text", content)
+      );
+
+      JObject result = new JObject();
+      result["description"] = skill.Description;
+      result["messages"] = new JArray(message);
       return this.CreateSuccessResponse(id, result);
     }
 

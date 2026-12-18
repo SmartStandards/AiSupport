@@ -105,6 +105,48 @@ The MCP endpoint supports `initialize`, `tools/list` and `tools/call`. Tool argu
 metadata for route, query and JSON-body parameters. Form, file, multipart and streaming shapes are rejected instead of
 being exposed as misleading tools.
 
+## Expose skills through the MCP facade
+
+Skills are not controller actions: the facade publishes them itself from one or more `ISkillSource` instances
+(first registered source wins on duplicate names):
+
+```csharp
+ai.AddMcpFacade((mcp) => {
+  mcp.ExposeSkills(new AgentSkillsDirectorySource(@"C:\MyRepo\.agents\skills"))
+     .ExposeSkills(new EmbeddedSkillFileSource(Assembly.GetExecutingAssembly(), "MyNamespace.SkillFiles"))
+     .ExposeSkills(new DelegateBasedSkillSource(
+       () => LoadSkillNames(),
+       (string skillName) => LoadSkillHeader(skillName),
+       (string skillName) => LoadSkillContent(skillName),
+       5 // in-memory caching minutes
+     ));
+});
+```
+
+- `AgentSkillsDirectorySource`: one sub folder per skill containing `SKILL.md` (agent skills layout).
+- `EmbeddedSkillFileSource`: embedded resources below the namespace, either `<folder>.SKILL.md` or flat `<name>.md`.
+  The front matter `name` wins over the resource name (MSBuild turns `-` into `_` in folder names).
+- `DelegateBasedSkillSource`: the header delegate may return the front matter (only the first 2000 characters are
+  needed) or a plain description.
+
+An `IAfsRepository` (AbstractFileSystem) can be passed directly via method groups - AiSupport has no dependency on
+AbstractFileSystem, the delegates are only signature-compatible:
+
+```csharp
+IAfsRepository skillsFromGitRepo = InitAfsGitConnection(...);
+mcp.ExposeSkills(new DelegateBasedSkillSource(
+  skillsFromGitRepo.ListAllFiles,
+  skillsFromGitRepo.TryBeginPullFileContent,
+  skillsFromGitRepo.TryPullFileContent,
+  skillsFromGitRepo.ContentOperationComplete
+)); // caching defaults to 10 minutes
+```
+
+Only files named `SKILL.md` are used; the skill name is the parent folder. Descriptions pull only the first 2000 bytes.
+
+Skills are delivered as MCP resources (`resources/list`, `resources/read` with `skill://<name>/SKILL.md`), as MCP
+prompts (`prompts/list`, `prompts/get`) and as a name/description overview in the `initialize` instructions.
+
 ## Diagnose MCP authentication and hanging tool calls
 
 MCP diagnostic tracing is an opt-in library feature for distinguishing authentication failures, blocked controller

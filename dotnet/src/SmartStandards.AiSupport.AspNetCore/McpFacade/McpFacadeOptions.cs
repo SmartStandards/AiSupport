@@ -17,6 +17,7 @@ namespace AI.SmartStandards {
     private bool _SkipRequestAuthenticatorForLocalhost;
     private bool _EnableDiagnosticTracing;
     private readonly List<KeyValuePair<string, string>> _SideChannelFieldDescriptions;
+    private readonly List<ISkillSource> _SkillSources;
 
     public McpFacadeOptions() {
       _EndpointPattern = "/mcp";
@@ -30,6 +31,34 @@ namespace AI.SmartStandards {
       _SkipRequestAuthenticatorForLocalhost = false;
       _EnableDiagnosticTracing = false;
       _SideChannelFieldDescriptions = new List<KeyValuePair<string, string>>();
+      _SkillSources = new List<ISkillSource>();
+    }
+
+    /// <summary>
+    /// Exposes the skills of the given source via the MCP facade itself (no UJMW routing - the facade is the
+    /// publisher, not a proxy): as MCP resources ('skill://&lt;name&gt;/SKILL.md', 'resources/list' + 'resources/read'),
+    /// as MCP prompts ('prompts/list' + 'prompts/get') and as overview within the 'instructions' of 'initialize'.
+    /// Out of the box: 'AgentSkillsDirectorySource', 'EmbeddedSkillFileSource' and 'DelegateBasedSkillSource'
+    /// (incl. an 'IAfsRepository'-compatible overload). Can be called multiple times; on name collisions the
+    /// source registered first wins.
+    /// </summary>
+    /// <returns>The options (for chaining).</returns>
+    public McpFacadeOptions ExposeSkills(ISkillSource skillSource) {
+
+      if (skillSource == null) {
+        throw new ArgumentNullException(nameof(skillSource));
+      }
+
+      _SkillSources.Add(skillSource);
+
+      return this;
+    }
+
+    /// <summary>
+    /// Returns the registered skill sources in registration order.
+    /// </summary>
+    public ISkillSource[] GetExposedSkillSources() {
+      return _SkillSources.ToArray();
     }
 
     /// <summary>

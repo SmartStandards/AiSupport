@@ -19,10 +19,12 @@ namespace AI.SmartStandards {
 
     private readonly IOptions<McpFacadeOptions> _Options;
     private readonly McpToolCatalog _Catalog;
+    private readonly McpSkillCatalog _SkillCatalog;
 
-    public McpIndexPageRenderer(IOptions<McpFacadeOptions> options, McpToolCatalog catalog) {
+    public McpIndexPageRenderer(IOptions<McpFacadeOptions> options, McpToolCatalog catalog, McpSkillCatalog skillCatalog) {
       _Options = options;
       _Catalog = catalog;
+      _SkillCatalog = skillCatalog;
     }
 
     /// <summary>
@@ -124,6 +126,19 @@ namespace AI.SmartStandards {
         foreach (McpRejectedOperation operation in rejected) {
           html.Append("<tr><td><code>").Append(Encode(operation.HttpMethod)).Append(" /").Append(Encode(operation.RelativePath)).Append("</code></td>");
           html.Append("<td>").Append(Encode(operation.Reason)).Append("</td></tr>");
+        }
+        html.Append("</tbody></table>");
+      }
+
+      if (_SkillCatalog.HasSkillSources) {
+        McpSkillDescriptor[] skills = _SkillCatalog.GetSkills();
+        html.Append("<h2>Skills</h2><p>").Append(skills.Length.ToString());
+        html.Append(" skill(s) offered as resources (<code>resources/list</code>, <code>resources/read</code>) and prompts (<code>prompts/list</code>, <code>prompts/get</code>).</p>");
+        html.Append("<table><thead><tr><th>Skill</th><th>Description</th><th>Resource URI</th></tr></thead><tbody>");
+        foreach (McpSkillDescriptor skill in skills) {
+          html.Append("<tr><td><code>").Append(Encode(skill.Name)).Append("</code></td>");
+          html.Append("<td>").Append(Encode(skill.Description)).Append("</td>");
+          html.Append("<td><code>").Append(Encode(skill.ResourceUri)).Append("</code></td></tr>");
         }
         html.Append("</tbody></table>");
       }

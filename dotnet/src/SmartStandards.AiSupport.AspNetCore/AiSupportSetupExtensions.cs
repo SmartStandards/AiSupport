@@ -54,6 +54,7 @@ namespace AI.SmartStandards {
 			_Services.AddSingleton<McpJsonSchemaGenerator>();
 			_Services.AddSingleton<McpDocumentationProvider>();
 			_Services.AddSingleton<McpToolCatalog>();
+			_Services.AddSingleton<McpSkillCatalog>();
 			_Services.AddSingleton<McpToolInvoker>();
 			_Services.AddSingleton<McpProtocolHandler>();
 			_Services.AddSingleton<McpAuthenticationGate>();

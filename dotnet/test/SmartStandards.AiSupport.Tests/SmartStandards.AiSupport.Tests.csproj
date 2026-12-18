@@ -84,4 +84,8 @@
 
   <!-- INCLUDEs and FILEs -->
 
+  <ItemGroup>
+    <EmbeddedResource Include="AspNetCore\SkillFiles\**\*.md" />
+  </ItemGroup>
+
 </Project>

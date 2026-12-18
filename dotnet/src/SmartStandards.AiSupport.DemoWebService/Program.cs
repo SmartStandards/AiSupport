@@ -202,11 +202,15 @@ namespace AI.SmartStandards.DemoWebService {
 
       services.AddAiSupport((ai) => {
         ai.AddMcpFacade((mcp) => {
+
           mcp.EndpointPattern = "/mcp";
+
           mcp.ServerName = "SmartStandards.AiSupport.DemoWebService";
+
           mcp.AddSideChannelFieldDescription("Tenant","the current Tenant ID");
           mcp.AddSideChannelFieldDescription("Legitimation.Salt", "For elevation of permissions - a Salt the ai will generate new for each request");
           mcp.AddSideChannelFieldDescription("Legitimation.Hash", "For elevation of permissions - a MD5 from '<salt><sharedsecret-provided-by-user>'");
+      
           mcp.EnableDiagnosticTracing = config.GetValue<bool>("Mcp:EnableDiagnosticTracing");
           //mcp.IncludeOperation("calendar_list_calendars", "POST", "calendar/GetCalendars");
           //mcp.IncludeOperation("calendar_list_events", "POST", "calendar/GetEvents");
@@ -214,8 +218,11 @@ namespace AI.SmartStandards.DemoWebService {
           //DEVELOPMENT ONLY: GET '/mcp?login' runs the OAuth flow like an MCP client and stores the tokens as cookies
           mcp.EnableBrowserLogin = !config.GetValue<bool>("ProdMode");
           //DEVELOPMENT ONLY: local MCP clients (localhost) can connect without the OAuth flow
-          //mcp.SkipRequestAuthenticatorForLocalhost = false; !config.GetValue<bool>("ProdMode");
+          mcp.SkipRequestAuthenticatorForLocalhost = true; //!config.GetValue<bool>("ProdMode");
           //no 'RequestAuthenticator': the MCP endpoint is protected via AuthTokenHandling (UC-4) like the published operations
+
+          mcp.ExposeSkills(new AgentSkillsDirectorySource("..\\..\\..\\.agents\\skills"));
+        
         });
       });
 
